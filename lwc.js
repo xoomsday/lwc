@@ -11,10 +11,10 @@ function loadLocations() {
     } else {
         locations = [
             {name: "東京", id: "Asia/Tokyo" },
-            {name: "ロンドン", id: "Europe/London" },
             {name: "UTC", id: "UTC" },
             {name: "ニューヨーク", id: "America/New_York" },
             {name: "ロサンゼルス", id: "America/Los_Angeles" },
+            {name: "ロンドン", id: "Europe/London" },
         ];
     }
 }
