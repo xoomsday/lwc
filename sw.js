@@ -1,9 +1,8 @@
-var CACHE_SERIAL = '4';
+var CACHE_SERIAL = '5';
 var CACHE_BASE = 'lwc-cache-';
 var CACHE_NAME = CACHE_BASE + CACHE_SERIAL;
 
 const assetsToCache = [
-  './',
   './LocalWorldClock.html',
   './lwc.css',
   './LWC.ico',
@@ -19,6 +18,7 @@ self.addEventListener('install', (event) => {
         console.log('Opened cache');
         return cache.addAll(assetsToCache);
       })
+      .then(() => self.skipWaiting())
   );
 });
 
@@ -67,6 +67,6 @@ self.addEventListener('activate', (event) => {
           }
         })
       );
-    })
+    }).then(() => self.clients.claim())
   );
 });

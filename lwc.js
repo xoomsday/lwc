@@ -1,27 +1,108 @@
+const STORAGE_KEY = 'lwc-locations';
+const LEGACY_STORAGE_KEY = 'locations';
+const DEFAULT_LOCATIONS = [
+    { name: "東京", id: "Asia/Tokyo" },
+    { name: "UTC", id: "UTC" },
+    { name: "ニューヨーク", id: "America/New_York" },
+    { name: "ロサンゼルス", id: "America/Los_Angeles" },
+    { name: "ロンドン", id: "Europe/London" },
+];
+
 // Global state
 let locations = [];
-let editMode = false;
-let dragSrcEl = null;
+let initialized = false;
+let dragSrcIndex = null;
+let redrawTimer = null;
 
-// Load locations from localStorage or use defaults
-function loadLocations() {
-    const storedLocations = localStorage.getItem('locations');
-    if (storedLocations) {
-        locations = JSON.parse(storedLocations);
-    } else {
-        locations = [
-            {name: "東京", id: "Asia/Tokyo" },
-            {name: "UTC", id: "UTC" },
-            {name: "ニューヨーク", id: "America/New_York" },
-            {name: "ロサンゼルス", id: "America/Los_Angeles" },
-            {name: "ロンドン", id: "Europe/London" },
-        ];
+function defaultLocations() {
+    return DEFAULT_LOCATIONS.map((entry) => ({ ...entry }));
+}
+
+function parseLocations(raw) {
+    if (!raw) {
+        return null;
+    }
+    try {
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) {
+            return null;
+        }
+        const valid = parsed.filter(
+            (entry) => entry && typeof entry.name === 'string' && typeof entry.id === 'string'
+        );
+        if (valid.length !== parsed.length) {
+            console.warn('Dropped malformed location entries from storage.');
+        }
+        return valid;
+    } catch (e) {
+        console.error('Failed to parse saved locations from storage:', e);
+        return null;
     }
 }
 
-// Save locations to localStorage
-function saveLocations() {
-    localStorage.setItem('locations', JSON.stringify(locations));
+function isValidTimeZone(tzId) {
+    try {
+        Temporal.Now.instant().toZonedDateTimeISO(tzId);
+        return true;
+    } catch (e) {
+        return false;
+    }
+}
+
+// Save locations to localStorage, returning whether the write succeeded
+function writeLocations(nextLocations) {
+    try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(nextLocations));
+        return true;
+    } catch (e) {
+        console.error('Failed to save locations to storage:', e);
+        return false;
+    }
+}
+
+function commitLocations(nextLocations) {
+    if (!writeLocations(nextLocations)) {
+        alert('Failed to save location changes to browser storage.');
+        return false;
+    }
+    locations = nextLocations;
+    return true;
+}
+
+// Load locations from localStorage (migrating once from legacy key) or use defaults
+function loadLocations() {
+    let storedRaw = null;
+    try {
+        storedRaw = localStorage.getItem(STORAGE_KEY);
+    } catch (e) {
+        console.error('Failed to read saved locations from storage:', e);
+        locations = defaultLocations();
+        return;
+    }
+
+    const stored = parseLocations(storedRaw);
+    if (stored !== null) {
+        locations = stored;
+        return;
+    }
+
+    if (storedRaw === null) {
+        try {
+            const legacyRaw = localStorage.getItem(LEGACY_STORAGE_KEY);
+            const legacy = parseLocations(legacyRaw);
+            if (legacy !== null) {
+                locations = legacy;
+                if (writeLocations(legacy)) {
+                    localStorage.removeItem(LEGACY_STORAGE_KEY);
+                }
+                return;
+            }
+        } catch (e) {
+            console.error('Failed to migrate legacy locations from storage:', e);
+        }
+    }
+
+    locations = defaultLocations();
 }
 
 // Toggle the settings panel
@@ -41,17 +122,20 @@ function toggleSettings() {
 // Add a new location
 function addLocation(event) {
     event.preventDefault();
+    if (!initialized) {
+        return;
+    }
     const newName = document.getElementById('newName').value;
-    const newId = document.getElementById('newId').value;
-    try {
-        new Intl.DateTimeFormat('en-US', { timeZone: newId });
-    } catch (e) {
+    const newId = document.getElementById('newId').value.trim();
+    if (!isValidTimeZone(newId)) {
         alert(`'${newId}' is not a valid timezone.`);
         return;
     }
-    locations.push({ name: newName, id: newId });
-    saveLocations();
+    if (!commitLocations([...locations, { name: newName, id: newId }])) {
+        return;
+    }
     draw_clocks();
+    redraw_clock();
     document.getElementById('newName').value = '';
     document.getElementById('newId').value = '';
     const suggestionsPanel = document.getElementById('tz-suggestions');
@@ -61,28 +145,43 @@ function addLocation(event) {
 
 // Remove a location
 function removeLocation(index) {
-    locations.splice(index, 1);
-    saveLocations();
+    if (!initialized || index < 0 || index >= locations.length) {
+        return;
+    }
+    const nextLocations = locations.slice();
+    nextLocations.splice(index, 1);
+    if (!commitLocations(nextLocations)) {
+        return;
+    }
     draw_clocks();
+    redraw_clock();
 }
 
 // Drag and drop functions
 function handleDragStart(e) {
+    const index = Number.parseInt(this.dataset.index, 10);
+    if (!Number.isInteger(index) || index < 0 || index >= locations.length) {
+        e.preventDefault();
+        return;
+    }
     this.style.opacity = '0.4';
-    dragSrcEl = this;
+    dragSrcIndex = index;
     e.dataTransfer.effectAllowed = 'move';
-    e.dataTransfer.setData('text/html', this.innerHTML);
+    e.dataTransfer.setData('text/plain', String(index));
 }
 
 function handleDragOver(e) {
-    if (e.preventDefault) {
-        e.preventDefault();
+    if (dragSrcIndex === null) {
+        return;
     }
+    e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
-    return false;
 }
 
 function handleDragEnter(e) {
+    if (dragSrcIndex === null) {
+        return;
+    }
     this.classList.add('over');
 }
 
@@ -91,26 +190,37 @@ function handleDragLeave(e) {
 }
 
 function handleDrop(e) {
-    if (e.stopPropagation) {
-        e.stopPropagation();
+    if (dragSrcIndex === null) {
+        return;
     }
-    if (dragSrcEl != this) {
-        const srcIndex = parseInt(dragSrcEl.dataset.index);
-        const destIndex = parseInt(this.dataset.index);
-        const item = locations.splice(srcIndex, 1)[0];
-        locations.splice(destIndex, 0, item);
-        saveLocations();
+    e.preventDefault();
+    e.stopPropagation();
+    const srcIndex = dragSrcIndex;
+    const destIndex = Number.parseInt(this.dataset.index, 10);
+    dragSrcIndex = null;
+    if (
+        !Number.isInteger(destIndex) ||
+        srcIndex < 0 || srcIndex >= locations.length ||
+        destIndex < 0 || destIndex >= locations.length ||
+        srcIndex === destIndex
+    ) {
+        return;
     }
-    return false;
+    const nextLocations = locations.slice();
+    const [item] = nextLocations.splice(srcIndex, 1);
+    nextLocations.splice(destIndex, 0, item);
+    commitLocations(nextLocations);
 }
 
 function handleDragEnd(e) {
+    dragSrcIndex = null;
     this.style.opacity = '1';
     const items = document.querySelectorAll('#wc-list .wc');
     items.forEach(function (item) {
         item.classList.remove('over');
     });
     draw_clocks();
+    redraw_clock();
 }
 
 function relative_offset_string(targetTz)
@@ -146,7 +256,8 @@ function draw_local_clock(zdt, clockWidget)
 
 function reschedule(millis)
 {
-    setTimeout(redraw_clock, millis);
+    clearTimeout(redrawTimer);
+    redrawTimer = setTimeout(redraw_clock, millis);
 }
 
 function redraw_clock()
@@ -197,8 +308,8 @@ function create_wc_widget(tzrow, index, parent)
     removeBtn.textContent = 'X';
     removeBtn.onclick = () => removeLocation(index);
 
-    try {
-        wc_tz_name.textContent = tzrow.name;
+    wc_tz_name.textContent = tzrow.name;
+    if (isValidTimeZone(tzrow.id)) {
         wc_tz_id.textContent = tzrow.id;
 
         var wc_r = new_elem_class_in("div", "wc-r", wc);
@@ -209,9 +320,8 @@ function create_wc_widget(tzrow, index, parent)
             wc_time.textContent = zdt.toPlainTime().toString().slice(0, 5);
             wc_tz_ofs.textContent = relative_offset_string(tzrow.id);
         };
-    } catch (e) {
+    } else {
         wc.classList.add("invalid");
-        wc_tz_name.textContent = tzrow.name;
         wc_tz_id.textContent = `${tzrow.id} (invalid)`;
         wc.mydraw = () => {}; // empty mydraw
     }
@@ -251,9 +361,35 @@ function initialize ()
             );
     }
 
+    if (navigator.storage && navigator.storage.persist) {
+        navigator.storage.persist().then(
+            (granted) => console.log(`Persistent storage ${granted ? 'granted' : 'not granted'}`),
+            (error) => console.warn('Persistent storage request failed:', error)
+        );
+    }
+
     loadLocations();
+    initialized = true;
     draw_clocks();
     redraw_clock();
+
+    window.addEventListener('storage', (e) => {
+        if (e.storageArea === localStorage && (e.key === STORAGE_KEY || e.key === null)) {
+            dragSrcIndex = null;
+            loadLocations();
+            draw_clocks();
+            redraw_clock();
+        }
+    });
+
+    window.addEventListener('pageshow', (e) => {
+        if (e.persisted) {
+            dragSrcIndex = null;
+            loadLocations();
+            draw_clocks();
+            redraw_clock();
+        }
+    });
 
     const timezoneInput = document.getElementById('newId');
     const suggestionsPanel = document.getElementById('tz-suggestions');
