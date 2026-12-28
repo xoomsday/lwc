@@ -1,5 +1,6 @@
 const STORAGE_KEY = 'lwc-locations';
 const LEGACY_STORAGE_KEY = 'locations';
+const SHOW_LOCAL_KEY = 'lwc-show-local';
 const DEFAULT_LOCATIONS = [
     { name: "東京", id: "Asia/Tokyo" },
     { name: "UTC", id: "UTC" },
@@ -10,9 +11,12 @@ const DEFAULT_LOCATIONS = [
 
 // Global state
 let locations = [];
+let showLocal = false;
 let initialized = false;
 let dragSrcIndex = null;
 let redrawTimer = null;
+let cachedLocalTz = null;
+let cachedLocalCanonicalTz = null;
 
 function defaultLocations() {
     return DEFAULT_LOCATIONS.map((entry) => ({ ...entry }));
@@ -46,6 +50,14 @@ function isValidTimeZone(tzId) {
         return true;
     } catch (e) {
         return false;
+    }
+}
+
+function canonicalTimeZone(tzId) {
+    try {
+        return new Intl.DateTimeFormat('en-US', { timeZone: tzId }).resolvedOptions().timeZone;
+    } catch (e) {
+        return tzId;
     }
 }
 
@@ -103,6 +115,45 @@ function loadLocations() {
     }
 
     locations = defaultLocations();
+}
+
+function applyShowLocal() {
+    const wcList = document.getElementById('wc-list');
+    if (wcList) {
+        wcList.classList.toggle('show-local', showLocal);
+    }
+    const checkbox = document.getElementById('showLocal');
+    if (checkbox) {
+        checkbox.checked = showLocal;
+    }
+}
+
+function loadShowLocal() {
+    try {
+        showLocal = localStorage.getItem(SHOW_LOCAL_KEY) === 'true';
+    } catch (e) {
+        console.error('Failed to read show-local setting from storage:', e);
+        showLocal = false;
+    }
+    applyShowLocal();
+}
+
+function toggleShowLocal() {
+    if (!initialized) {
+        return;
+    }
+    const checkbox = document.getElementById('showLocal');
+    const nextValue = Boolean(checkbox && checkbox.checked);
+    try {
+        localStorage.setItem(SHOW_LOCAL_KEY, String(nextValue));
+    } catch (e) {
+        console.error('Failed to save show-local setting to storage:', e);
+        alert('Failed to save setting to browser storage.');
+        applyShowLocal();
+        return;
+    }
+    showLocal = nextValue;
+    applyShowLocal();
 }
 
 // Toggle the settings panel
@@ -272,14 +323,19 @@ function redraw_clock()
     millis = 1000 - millis;
 
     const snappedInstant = Temporal.Instant.fromEpochMilliseconds(instant);
-    const localZdt = snappedInstant.toZonedDateTimeISO(Temporal.Now.timeZoneId());
+    const localTz = Temporal.Now.timeZoneId();
+    if (localTz !== cachedLocalTz) {
+        cachedLocalTz = localTz;
+        cachedLocalCanonicalTz = canonicalTimeZone(localTz);
+    }
+    const localZdt = snappedInstant.toZonedDateTimeISO(localTz);
 
     for (const w of document.querySelectorAll("div.wc-local-date"))
         draw_local_date(localZdt, w);
     for (const w of document.querySelectorAll("div.wc-local-clock"))
         draw_local_clock(localZdt, w);
     for (const w of document.querySelectorAll("div.wc"))
-        w.mydraw(snappedInstant);
+        w.mydraw(snappedInstant, cachedLocalCanonicalTz);
 
     reschedule(millis);
 }
@@ -310,15 +366,17 @@ function create_wc_widget(tzrow, index, parent)
 
     wc_tz_name.textContent = tzrow.name;
     if (isValidTimeZone(tzrow.id)) {
+        const canonicalTz = canonicalTimeZone(tzrow.id);
         wc_tz_id.textContent = tzrow.id;
 
         var wc_r = new_elem_class_in("div", "wc-r", wc);
         var wc_time = new_elem_class_in("div", "wc-time", wc_r);
 
-        wc.mydraw = (instant) => {
+        wc.mydraw = (instant, localCanonicalTz) => {
             const zdt = instant.toZonedDateTimeISO(tzrow.id);
             wc_time.textContent = zdt.toPlainTime().toString().slice(0, 5);
             wc_tz_ofs.textContent = relative_offset_string(tzrow.id);
+            wc.classList.toggle('is-local', canonicalTz === localCanonicalTz);
         };
     } else {
         wc.classList.add("invalid");
@@ -369,16 +427,23 @@ function initialize ()
     }
 
     loadLocations();
+    loadShowLocal();
     initialized = true;
     draw_clocks();
     redraw_clock();
 
     window.addEventListener('storage', (e) => {
-        if (e.storageArea === localStorage && (e.key === STORAGE_KEY || e.key === null)) {
+        if (e.storageArea !== localStorage) {
+            return;
+        }
+        if (e.key === STORAGE_KEY || e.key === null) {
             dragSrcIndex = null;
             loadLocations();
             draw_clocks();
             redraw_clock();
+        }
+        if (e.key === SHOW_LOCAL_KEY || e.key === null) {
+            loadShowLocal();
         }
     });
 
@@ -386,6 +451,7 @@ function initialize ()
         if (e.persisted) {
             dragSrcIndex = null;
             loadLocations();
+            loadShowLocal();
             draw_clocks();
             redraw_clock();
         }

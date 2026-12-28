@@ -121,6 +121,23 @@ div.wc > div.wc-r > div.wc-time {
     margin-bottom: 10px;
 }
 
+#settings-panel .setting-option {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin: 5px;
+    color: #ccc;
+    font-size: 11pt;
+    cursor: pointer;
+}
+
+#settings-panel input[type="checkbox"] {
+    margin: 0;
+    padding: 0;
+    width: auto;
+    cursor: pointer;
+}
+
 #tz-suggestions {
     max-height: 150px;
     overflow-y: auto;
@@ -162,6 +179,14 @@ div.wc > div.wc-r > div.wc-time {
 
 #wc-list.edit-mode .remove-button {
     display: block;
+}
+
+#wc-list:not(.show-local):not(.edit-mode) > .wc.is-local {
+    display: none;
+}
+
+#wc-list:not(.show-local).edit-mode > .wc.is-local {
+    opacity: 0.45;
 }
 
 .wc.dragging {

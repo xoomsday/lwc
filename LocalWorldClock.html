@@ -1,6 +1,6 @@
 <html>
   <head>
-    <title id="documentTitle">Local World Clock 20261227.0620</title>
+    <title id="documentTitle">Local World Clock 20261228.1345</title>
     <link rel="stylesheet" href="lwc.css" />
     <link rel="icon" type="image/x-icon" href="LWC.ico" />
     <link rel="manifest" href="manifest.json">
@@ -22,6 +22,10 @@
         <div id="tz-suggestions"></div>
         <button type="submit">Add Location</button>
       </form>
+      <label class="setting-option">
+        <input type="checkbox" id="showLocal" onchange="toggleShowLocal()">
+        Show clock matching local timezone
+      </label>
       <p>To reorder, press, hold, and drag. Click the 'X' button on a clock to remove it.</p>
     </div>
 
